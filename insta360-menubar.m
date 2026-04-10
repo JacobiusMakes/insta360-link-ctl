@@ -165,6 +165,33 @@ static void nudge(int32_t dp,int32_t dt,int16_t dz) {
     set_pantilt(dev,p+dp,t+dt); if(dz) set_zoom_val(dev,z+dz); close_usb(dev);
 }
 
+/* Forward declarations */
+static void set_ai_mode(int idx);
+
+/* ─── Camera Power Control ───────────────────────────────────────── */
+
+static void camera_reset(void) {
+    IOUSBDeviceInterface **dev=open_usb(); if(!dev) return;
+    /* Re-enumerate = full firmware reboot. Camera will wake with gimbal active. */
+    (*dev)->USBDeviceReEnumerate(dev, 0);
+    (*dev)->Release(dev); /* Don't close — device is disconnecting */
+    /* Wait for device to re-appear */
+    for(int i=0;i<10;i++){
+        sleep(1);
+        io_service_t s=find_device();
+        if(s){IOObjectRelease(s);break;}
+    }
+    /* Restart coreaudiod to prevent deadlock */
+    sleep(1);
+    system("killall coreaudiod 2>/dev/null");
+    sleep(1);
+    /* Immediately send PTZ + AI mode commands to keep camera engaged */
+    move_to(0, 0, 100);
+    set_ai_mode(1); /* body tracking */
+    uint8_t g=GESTURE_ALL; uint8_t gb[64]={0}; gb[0]=g;
+    xu_write(5,gb,64);
+}
+
 /* ─── AI Mode Control (XU9 SEL2) ────────────────────────────────── */
 
 typedef struct { const char *name; uint8_t b0,b1; } AIMode;
@@ -304,11 +331,17 @@ static Preset defaultPresets[] = {
     return self;
 }
 - (void)updateLabel {
-    IOUSBDeviceInterface **dev=open_usb();
-    if(dev){int32_t p,t;get_pantilt(dev,&p,&t);int16_t z=get_zoom(dev);close_usb(dev);
-        self.label.stringValue=[NSString stringWithFormat:
-            @"pan:%.0f\u00B0 tilt:%.0f\u00B0 zoom:%.1fx",p/3600.0,t/3600.0,z/100.0];
-    } else self.label.stringValue=@"camera not connected";
+    dispatch_async(dispatch_get_global_queue(0,0), ^{
+        IOUSBDeviceInterface **dev=open_usb();
+        if(dev){
+            int32_t p,t;get_pantilt(dev,&p,&t);int16_t z=get_zoom(dev);close_usb(dev);
+            NSString *s=[NSString stringWithFormat:
+                @"pan:%.0f\u00B0 tilt:%.0f\u00B0 zoom:%.1fx",p/3600.0,t/3600.0,z/100.0];
+            dispatch_async(dispatch_get_main_queue(),^{self.label.stringValue=s;});
+        } else {
+            dispatch_async(dispatch_get_main_queue(),^{self.label.stringValue=@"camera off";});
+        }
+    });
 }
 - (void)mouseDown:(NSEvent*)e {
     self.dragStart=[self convertPoint:e.locationInWindow fromView:nil];
@@ -366,7 +399,8 @@ static Preset defaultPresets[] = {
     [menu addItem:[NSMenuItem separatorItem]];
 
     /* ── AI Mode ── */
-    int curMode=get_ai_mode();
+    int curMode=-1;
+    @try { curMode=get_ai_mode(); } @catch(id e) {}
     for(int i=0;aiModes[i].name;i++){
         NSMenuItem *item=[[NSMenuItem alloc]initWithTitle:
             [NSString stringWithUTF8String:aiModes[i].name]
@@ -378,7 +412,8 @@ static Preset defaultPresets[] = {
     [menu addItem:[NSMenuItem separatorItem]];
 
     /* ── Gestures ── */
-    uint8_t gstate=gesture_read();
+    uint8_t gstate=0;
+    @try { gstate=gesture_read(); } @catch(id e) {}
 
     NSMenuItem *g1=[[NSMenuItem alloc]initWithTitle:@"Gesture: AI Track"
         action:@selector(toggleTracking:) keyEquivalent:@""];
@@ -398,7 +433,8 @@ static Preset defaultPresets[] = {
     [menu addItem:[NSMenuItem separatorItem]];
 
     /* ── Mic ── */
-    BOOL muted=mic_is_muted();
+    BOOL muted=NO;
+    @try { muted=mic_is_muted(); } @catch(id e) {}
     NSMenuItem *micItem=[[NSMenuItem alloc]initWithTitle:muted?@"\U0001F507 Mic Muted":@"\U0001F50A Mic On"
         action:@selector(toggleMic:) keyEquivalent:@"m"];
     micItem.target=self;[menu addItem:micItem];
@@ -443,6 +479,13 @@ static Preset defaultPresets[] = {
 
     [menu addItem:[NSMenuItem separatorItem]];
 
+    /* ── Camera power ── */
+    NSMenuItem *resetItem2=[[NSMenuItem alloc]initWithTitle:@"\U000026A1 Reset Camera (re-enumerate)"
+        action:@selector(cameraReset:) keyEquivalent:@"r"];
+    resetItem2.target=self;[menu addItem:resetItem2];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
     NSMenuItem *quit=[[NSMenuItem alloc]initWithTitle:@"Quit"
         action:@selector(doQuit:) keyEquivalent:@"q"];
     quit.target=self;[menu addItem:quit];
@@ -463,16 +506,20 @@ static Preset defaultPresets[] = {
     [self.dragPad updateLabel];
 }
 
+/* All USB actions dispatched off main thread to prevent menu freeze */
+#define ASYNC(block) dispatch_async(dispatch_get_global_queue(0,0), ^{ block; })
+
 /* ─── AI Mode ────────────────────────────────────────────────────── */
 
 - (void)setAIMode:(NSMenuItem*)sender {
-    set_ai_mode((int)sender.tag);
+    int mode=(int)sender.tag;
+    ASYNC(set_ai_mode(mode));
 }
 
 /* ─── Gestures ───────────────────────────────────────────────────── */
 
 - (void)toggleGestureBit:(uint8_t)bit {
-    uint8_t cur=gesture_read(); gesture_write(cur^bit);
+    ASYNC(uint8_t cur=gesture_read(); gesture_write(cur^bit));
 }
 - (void)toggleTracking:(id)s    { [self toggleGestureBit:GESTURE_TRACKING]; }
 - (void)toggleZoomGesture:(id)s { [self toggleGestureBit:GESTURE_ZOOM]; }
@@ -480,7 +527,7 @@ static Preset defaultPresets[] = {
 
 /* ─── Mic ────────────────────────────────────────────────────────── */
 
-- (void)toggleMic:(id)s { mic_set_mute(!mic_is_muted()); }
+- (void)toggleMic:(id)s { ASYNC(mic_set_mute(!mic_is_muted())); }
 
 /* ─── Presets ────────────────────────────────────────────────────── */
 
@@ -488,9 +535,8 @@ static Preset defaultPresets[] = {
     PresetManager *pm=[PresetManager shared];
     NSUInteger idx=(NSUInteger)sender.tag; if(idx>=pm.presets.count) return;
     NSDictionary *p=pm.presets[idx];
-    move_to([p[@"pan"]intValue],[p[@"tilt"]intValue],[p[@"zoom"]shortValue]);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),
-        dispatch_get_main_queue(),^{[self.dragPad updateLabel];});
+    int32_t pan=[p[@"pan"]intValue]; int32_t tilt=[p[@"tilt"]intValue]; int16_t zoom=[p[@"zoom"]shortValue];
+    ASYNC(move_to(pan,tilt,zoom));
 }
 
 - (void)savePreset:(id)sender {
@@ -594,6 +640,12 @@ static void midiRead(const MIDIPacketList *pl,void *r,void *s){
     if(MIDIInputPortCreate(_midiClient,CFSTR("In"),midiRead,NULL,&_midiPort)!=noErr) return;
     ItemCount n=MIDIGetNumberOfSources();
     for(ItemCount i=0;i<n;i++) MIDIPortConnectSource(_midiPort,MIDIGetSource(i),NULL);
+}
+
+/* ─── Camera Power ───────────────────────────────────────────────── */
+
+- (void)cameraReset:(id)s {
+    dispatch_async(dispatch_get_global_queue(0,0), ^{ camera_reset(); });
 }
 
 - (void)doQuit:(id)s {
