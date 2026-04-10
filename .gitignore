@@ -1,0 +1,27 @@
+# Compiled binaries
+insta360-menubar
+insta360-ptz
+insta360-wake
+avf-wake
+avf-keepalive
+avf-stream-wake
+iokit-wake
+stream-wake
+unsuspend-wake
+usb-dump
+usb-sniff
+vendor-wake
+xu-bruteforce
+
+# macOS
+.DS_Store
+._*
+
+# Experimental files (kept locally, not published)
+avf-*.m
+iokit-wake.c
+stream-wake.c
+unsuspend-wake.c
+vendor-wake.c
+usb-sniff.c
+insta360-wake.swift
