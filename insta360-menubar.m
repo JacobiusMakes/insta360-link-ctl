@@ -402,6 +402,7 @@ static Preset defaultPresets[] = {
     int curMode=-1;
     @try { curMode=get_ai_mode(); } @catch(id e) {}
     for(int i=0;aiModes[i].name;i++){
+        /* Use attributed title for toggle items to prevent menu close */
         NSMenuItem *item=[[NSMenuItem alloc]initWithTitle:
             [NSString stringWithUTF8String:aiModes[i].name]
             action:@selector(setAIMode:) keyEquivalent:@""];
@@ -514,20 +515,38 @@ static Preset defaultPresets[] = {
 - (void)setAIMode:(NSMenuItem*)sender {
     int mode=(int)sender.tag;
     ASYNC(set_ai_mode(mode));
+    /* Update checkmarks without closing menu */
+    for (NSMenuItem *item in sender.menu.itemArray) {
+        if (item.action == @selector(setAIMode:)) {
+            item.state = (item.tag == mode) ? NSControlStateValueOn : NSControlStateValueOff;
+        }
+    }
 }
 
 /* ─── Gestures ───────────────────────────────────────────────────── */
 
-- (void)toggleGestureBit:(uint8_t)bit {
-    ASYNC(uint8_t cur=gesture_read(); gesture_write(cur^bit));
+- (void)toggleGestureBit:(uint8_t)bit sender:(NSMenuItem*)sender {
+    sender.state = (sender.state == NSControlStateValueOn) ? NSControlStateValueOff : NSControlStateValueOn;
+    uint8_t newVal = 0;
+    /* Read current state from menu checkmarks (faster than USB read) */
+    for (NSMenuItem *item in sender.menu.itemArray) {
+        if (item.action == @selector(toggleTracking:) && item.state == NSControlStateValueOn) newVal |= GESTURE_TRACKING;
+        if (item.action == @selector(toggleZoomGesture:) && item.state == NSControlStateValueOn) newVal |= GESTURE_ZOOM;
+        if (item.action == @selector(toggleWhiteboard:) && item.state == NSControlStateValueOn) newVal |= GESTURE_WHITEBOARD;
+    }
+    ASYNC(gesture_write(newVal));
 }
-- (void)toggleTracking:(id)s    { [self toggleGestureBit:GESTURE_TRACKING]; }
-- (void)toggleZoomGesture:(id)s { [self toggleGestureBit:GESTURE_ZOOM]; }
-- (void)toggleWhiteboard:(id)s  { [self toggleGestureBit:GESTURE_WHITEBOARD]; }
+- (void)toggleTracking:(NSMenuItem*)s    { [self toggleGestureBit:GESTURE_TRACKING sender:s]; }
+- (void)toggleZoomGesture:(NSMenuItem*)s { [self toggleGestureBit:GESTURE_ZOOM sender:s]; }
+- (void)toggleWhiteboard:(NSMenuItem*)s  { [self toggleGestureBit:GESTURE_WHITEBOARD sender:s]; }
 
 /* ─── Mic ────────────────────────────────────────────────────────── */
 
-- (void)toggleMic:(id)s { ASYNC(mic_set_mute(!mic_is_muted())); }
+- (void)toggleMic:(NSMenuItem*)s {
+    BOOL willMute = ![s.title containsString:@"Muted"];
+    s.title = willMute ? @"\U0001F507 Mic Muted" : @"\U0001F50A Mic On";
+    ASYNC(mic_set_mute(willMute));
+}
 
 /* ─── Presets ────────────────────────────────────────────────────── */
 
