@@ -433,6 +433,13 @@ static Preset defaultPresets[] = {
 
     [menu addItem:[NSMenuItem separatorItem]];
 
+    /* ── Quick Modes ── */
+    NSMenuItem *closeupItem=[[NSMenuItem alloc]initWithTitle:@"\U0001F50D Close-up (head track + 3.5x)"
+        action:@selector(quickCloseup:) keyEquivalent:@"c"];
+    closeupItem.target=self;[menu addItem:closeupItem];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
     /* ── Mic ── */
     BOOL muted=NO;
     @try { muted=mic_is_muted(); } @catch(id e) {}
@@ -540,6 +547,21 @@ static Preset defaultPresets[] = {
 - (void)toggleZoomGesture:(NSMenuItem*)s { [self toggleGestureBit:GESTURE_ZOOM sender:s]; }
 - (void)toggleWhiteboard:(NSMenuItem*)s  { [self toggleGestureBit:GESTURE_WHITEBOARD sender:s]; }
 
+/* ─── Quick Modes ────────────────────────────────────────────────── */
+
+- (void)quickCloseup:(id)s {
+    ASYNC(
+        /* Enable head tracking */
+        set_ai_mode(2);
+        gesture_write(GESTURE_TRACKING);
+        /* Wait for tracking to settle on face */
+        sleep(3);
+        /* Zoom into wherever tracking locked on */
+        IOUSBDeviceInterface **dev=open_usb();
+        if(dev){ set_zoom_val(dev, 350); close_usb(dev); }
+    );
+}
+
 /* ─── Mic ────────────────────────────────────────────────────────── */
 
 - (void)toggleMic:(NSMenuItem*)s {
@@ -624,6 +646,17 @@ static Preset defaultPresets[] = {
                 case 125: nudge(0,-TILT_STEP,0); break;
                 case 24: nudge(0,0,ZOOM_STEP); break;
                 case 27: nudge(0,0,-ZOOM_STEP); break;
+
+                /* C = close-up (head track + delayed zoom) */
+                case 8: {
+                    set_ai_mode(2); gesture_write(GESTURE_TRACKING);
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),
+                        dispatch_get_global_queue(0,0),^{
+                            IOUSBDeviceInterface**d=open_usb();
+                            if(d){set_zoom_val(d,350);close_usb(d);}
+                        });
+                    break;
+                }
             }
         }];
 }
