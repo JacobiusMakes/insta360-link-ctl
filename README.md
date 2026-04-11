@@ -56,29 +56,44 @@ Double-click the drag pad to return to home position (pan=0, tilt=0, zoom=1x).
 
 ---
 
-## Build
+## Install
+
+```sh
+git clone https://github.com/JacobiusMakes/insta360-link-ctl.git
+cd insta360-link-ctl
+make
+make install
+```
+
+Then open **"Insta360 Link Ctl"** from Spotlight or your Applications folder. The 🎥 icon appears in your menu bar — no dock icon, no window.
+
+For global hotkeys, add the app to **System Settings > Privacy & Security > Accessibility**.
+
+**Requirements:**
+- macOS 12+ (tested on macOS 14.6.1, Apple Silicon)
+- Insta360 Link connected via USB
+- No Xcode — Command Line Tools is enough: `xcode-select --install`
+
+## Build from source
 
 Single Objective-C file, no external dependencies — just macOS frameworks.
+
+```sh
+make           # builds app bundle + CLI tools
+make install   # copies to /Applications
+make uninstall # removes from /Applications
+```
+
+Or build manually:
 
 ```sh
 clang -framework IOKit -framework CoreFoundation -framework AppKit \
       -framework Foundation -framework QuartzCore -framework CoreMIDI \
       -O2 -fobjc-arc -Wno-deprecated-declarations \
       -o insta360-menubar insta360-menubar.m
-```
 
-Then run it:
-
-```sh
 ./insta360-menubar
 ```
-
-The camera icon appears in your menu bar. Grant Accessibility permission when prompted (required for global hotkeys).
-
-**Requirements:**
-- macOS 12+ (tested on macOS 14.6.1, Apple Silicon)
-- Insta360 Link connected via USB
-- No Xcode — Command Line Tools is enough: `xcode-select --install`
 
 ---
 
